@@ -1,0 +1,11 @@
+# Ambiente virtual Python
+.venv/
+__pycache__/
+*.pyc
+
+# Credenciais do hardware — NUNCA versionar o arquivo real
+hardware/config.h
+
+# Outputs / temporários
+*.png
+*.log

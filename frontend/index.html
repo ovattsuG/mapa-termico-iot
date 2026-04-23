@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Mapa Térmico — Sensores IoT</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --border: #30363d;
+      --accent: #f78166;
+      --accent2: #58a6ff;
+      --text: #e6edf3;
+      --muted: #8b949e;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2rem 1rem;
+      gap: 1.5rem;
+    }
+
+    header {
+      text-align: center;
+    }
+    header h1 {
+      font-size: 1.6rem;
+      font-weight: 700;
+      background: linear-gradient(135deg, #f78166, #ffa657, #58a6ff);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    header p {
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-top: 0.3rem;
+    }
+
+    /* Status bar */
+    #status-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.5rem 1rem;
+      font-size: 0.82rem;
+    }
+    #status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #3fb950;
+      box-shadow: 0 0 6px #3fb950;
+      transition: background 0.3s;
+    }
+    #status-dot.offline { background: #f85149; box-shadow: 0 0 6px #f85149; }
+    #status-dot.waiting { background: #d29922; box-shadow: 0 0 6px #d29922; }
+
+    /* Main layout */
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 1.5rem;
+      width: 100%;
+      max-width: 900px;
+      align-items: start;
+    }
+
+    /* Canvas container */
+    .canvas-wrap {
+      position: relative;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    #heatmap-canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 1;
+      image-rendering: auto;
+    }
+    /* Sensor markers drawn via JS, but axis labels via CSS overlay */
+    .canvas-label {
+      position: absolute;
+      bottom: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.7rem;
+      color: rgba(255,255,255,0.4);
+    }
+
+    /* Colorbar */
+    .colorbar-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    #colorbar-canvas {
+      width: 28px;
+      height: 300px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    .colorbar-labels {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 300px;
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-align: right;
+    }
+
+    /* Info cards */
+    .cards {
+      display: flex;
+      gap: 1rem;
+      width: 100%;
+      max-width: 900px;
+      flex-wrap: wrap;
+    }
+    .card {
+      flex: 1;
+      min-width: 160px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.2rem;
+    }
+    .card-label {
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 0.3rem;
+    }
+    .card-value {
+      font-size: 1.8rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .card-value span { font-size: 1rem; font-weight: 400; color: var(--muted); }
+    .card-pos { font-size: 0.75rem; color: var(--muted); margin-top: 0.2rem; }
+
+    /* Refresh rate */
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .controls label { display: flex; align-items: center; gap: 0.4rem; }
+    .controls input[type=range] { accent-color: var(--accent2); }
+    #interval-val { color: var(--text); min-width: 2.5rem; }
+
+    /* Placeholder */
+    #placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(13,17,23,0.85);
+      gap: 0.6rem;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    #placeholder .spinner {
+      width: 32px; height: 32px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent2);
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Tooltip de temperatura interpolada */
+    #temp-tooltip {
+      position: fixed;
+      display: none;
+      pointer-events: none;
+      background: rgba(13,17,23,0.92);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.45rem 0.75rem;
+      font-size: 0.8rem;
+      color: var(--text);
+      backdrop-filter: blur(6px);
+      box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+      z-index: 100;
+      white-space: nowrap;
+    }
+    #temp-tooltip strong { font-size: 1rem; color: var(--accent2); }
+    #heatmap-canvas { cursor: crosshair; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🌡️ Mapa Térmico em Tempo Real</h1>
+  <p>Interpolação IDW — Temperatura entre sensores IoT via MQTT</p>
+</header>
+
+<div id="status-bar">
+  <div id="status-dot" class="waiting"></div>
+  <span id="status-text">Aguardando dados do servidor…</span>
+  <span style="color:var(--border)">|</span>
+  <span id="last-update" style="color:var(--muted)">—</span>
+</div>
+
+<div id="temp-tooltip"></div>
+
+<div class="main-grid">
+  <div class="canvas-wrap">
+    <canvas id="heatmap-canvas" width="500" height="500"></canvas>
+    <div id="placeholder">
+      <div class="spinner"></div>
+      <span>Aguardando leitura dos sensores…</span>
+    </div>
+    <div class="canvas-label">X (metros) →</div>
+  </div>
+
+  <div class="colorbar-wrap">
+    <canvas id="colorbar-canvas" width="28" height="300"></canvas>
+    <div class="colorbar-labels" id="colorbar-labels"></div>
+  </div>
+</div>
+
+<div class="cards">
+  <div class="card">
+    <div class="card-label">🔵 Sensor 1</div>
+    <div class="card-value" id="temp-s1">—<span> °C</span></div>
+    <div class="card-pos">Posição (2 m, 5 m)</div>
+  </div>
+  <div class="card">
+    <div class="card-label">🔵 Sensor 2</div>
+    <div class="card-value" id="temp-s2">—<span> °C</span></div>
+    <div class="card-pos">Posição (8 m, 5 m)</div>
+  </div>
+  <div class="card">
+    <div class="card-label">↔ Delta</div>
+    <div class="card-value" id="temp-delta">—<span> °C</span></div>
+    <div class="card-pos">Entre os dois sensores</div>
+  </div>
+  <div class="card">
+    <div class="card-label">📍 Mín / Máx na sala</div>
+    <div class="card-value" id="temp-range" style="font-size:1.1rem">—</div>
+    <div class="card-pos">Interpolado (IDW)</div>
+  </div>
+</div>
+
+<div class="controls">
+  <label>
+    Atualizar a cada
+    <input type="range" id="interval-slider" min="1" max="30" value="3" step="1">
+    <strong id="interval-val">3s</strong>
+  </label>
+</div>
+
+<script>
+// ─── Configuração ───────────────────────────────────────────────────────
+const API_URL = "http://localhost:5000/mapa";
+
+// Paleta térmica: azul (frio) → ciano → amarelo → vermelho (quente)
+function hotColor(t) {
+  // t em [0, 1]: 0 = mais frio, 1 = mais quente
+  // 4 stops: azul → ciano → amarelo → vermelho
+  const stops = [
+    [0,   [0,   0,   180]],  // azul escuro
+    [0.3, [0,   200, 255]],  // ciano
+    [0.65,[255, 230, 0  ]],  // amarelo
+    [1,   [220, 0,   0  ]],  // vermelho
+  ];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [t0, c0] = stops[i];
+    const [t1, c1] = stops[i + 1];
+    if (t >= t0 && t <= t1) {
+      const f = (t - t0) / (t1 - t0);
+      return c0.map((v, j) => Math.round(v + f * (c1[j] - v)));
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+
+// ─── Canvas do mapa ─────────────────────────────────────────────────────
+const canvas  = document.getElementById("heatmap-canvas");
+const ctx     = canvas.getContext("2d");
+const tooltip = document.getElementById("temp-tooltip");
+
+// Estado atual da grade (atualizado a cada fetch)
+let estadoGrid = null;
+
+// Converte posição do mouse no canvas → célula da grade → temperatura
+canvas.addEventListener("mousemove", (e) => {
+  if (!estadoGrid) return;
+  const { grid, resolucao, largura, altura } = estadoGrid;
+
+  const rect  = canvas.getBoundingClientRect();
+  const mx    = e.clientX - rect.left;
+  const my    = e.clientY - rect.top;
+
+  // Fração 0..1 dentro do canvas (Y invertido: origem embaixo)
+  const fx = mx / rect.width;
+  const fy = 1 - my / rect.height;
+
+  // Índices na grade
+  const xi = Math.max(0, Math.min(resolucao - 1, Math.floor(fx * resolucao)));
+  const yi = Math.max(0, Math.min(resolucao - 1, Math.floor(fy * resolucao)));
+
+  const temp  = grid[xi][yi];
+  const coordX = (fx * largura).toFixed(1);
+  const coordY = (fy * altura).toFixed(1);
+
+  tooltip.innerHTML =
+    `<strong>${temp.toFixed(2)} °C</strong><br>` +
+    `<span style="color:var(--muted);font-size:0.72rem">X: ${coordX} m &nbsp; Y: ${coordY} m</span>`;
+  tooltip.style.display = "block";
+  tooltip.style.left    = (e.clientX + 14) + "px";
+  tooltip.style.top     = (e.clientY - 10) + "px";
+
+  // Redesenhar com mira
+  redesenharComMira(xi, yi, mx / rect.width * canvas.width, my / rect.height * canvas.height);
+});
+
+canvas.addEventListener("mouseleave", () => {
+  tooltip.style.display = "none";
+  if (estadoGrid) redesenharMapa(estadoGrid);  // limpa a mira
+});
+
+function redesenharComMira(xi, yi, px, py) {
+  if (!estadoGrid) return;
+  redesenharMapa(estadoGrid);
+
+  // Mira
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,255,255,0.55)";
+  ctx.lineWidth   = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, canvas.height); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(canvas.width,  py); ctx.stroke();
+  ctx.restore();
+}
+
+// Separar a lógica de desenho para poder reutilizar
+let _lastData = null;
+function redesenharMapa(data) { _desenharMapa(data); }
+
+function desenharMapa(data) {
+  estadoGrid = data;
+  _lastData  = data;
+  _desenharMapa(data);
+}
+
+function _desenharMapa(data) {
+  const { grid, resolucao, largura, altura, sensores } = data;
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // Calcular min/max para normalização
+  const flat = grid.flat();
+  const minT = Math.min(...flat);
+  const maxT = Math.max(...flat);
+
+  // Atualizar colorbar
+  desenharColorbar(minT, maxT);
+
+  // Desenhar grade de pixels
+  const img = ctx.createImageData(W, H);
+  const cellW = W / resolucao;
+  const cellH = H / resolucao;
+
+  for (let xi = 0; xi < resolucao; xi++) {
+    for (let yi = 0; yi < resolucao; yi++) {
+      const temp = grid[xi][yi];
+      const t = maxT === minT ? 0.5 : (temp - minT) / (maxT - minT);
+      const [r, g, b] = hotColor(t);
+
+      // A grade vem x primeiro, y depois; imagem: linha=y col=x
+      // Inverter Y para origem embaixo (origin='lower')
+      const px0 = Math.round(xi * cellW);
+      const py0 = Math.round((resolucao - 1 - yi) * cellH);
+      const px1 = Math.round((xi + 1) * cellW);
+      const py1 = Math.round((resolucao - yi) * cellH);
+
+      for (let px = px0; px < px1; px++) {
+        for (let py = py0; py < py1; py++) {
+          const idx = (py * W + px) * 4;
+          img.data[idx]     = r;
+          img.data[idx + 1] = g;
+          img.data[idx + 2] = b;
+          img.data[idx + 3] = 255;
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Desenhar marcadores dos sensores
+  sensores.forEach((s, i) => {
+    const px = (s.x / largura) * W;
+    const py = (1 - s.y / altura) * H;  // Y invertido
+
+    ctx.beginPath();
+    ctx.arc(px, py, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,180,255,0.25)";
+    ctx.fill();
+    ctx.strokeStyle = "#58a6ff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = "#e6edf3";
+    ctx.font = "bold 11px Inter, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`S${i+1}`, px, py - 12);
+    ctx.fillText(`${s.temp.toFixed(1)}°C`, px, py + 20);
+  });
+
+  // Atualizar cards (só na chamada principal, não na redesenharMapa)
+  if (data === estadoGrid) {
+    const t1 = sensores[0].temp, t2 = sensores[1].temp;
+    document.getElementById("temp-s1").innerHTML    = `${t1.toFixed(1)}<span> °C</span>`;
+    document.getElementById("temp-s2").innerHTML    = `${t2.toFixed(1)}<span> °C</span>`;
+    document.getElementById("temp-delta").innerHTML = `${Math.abs(t1-t2).toFixed(1)}<span> °C</span>`;
+    document.getElementById("temp-range").innerHTML = `${minT.toFixed(1)} / ${maxT.toFixed(1)}<span> °C</span>`;
+  }
+}
+
+// ─── Colorbar ───────────────────────────────────────────────────────────
+function desenharColorbar(minT, maxT) {
+  const cb  = document.getElementById("colorbar-canvas");
+  const cbc = cb.getContext("2d");
+  const H   = cb.height;
+
+  for (let y = 0; y < H; y++) {
+    const t = 1 - y / H;  // 1 em cima (quente), 0 embaixo (frio)
+    const [r, g, b] = hotColor(t);
+    cbc.fillStyle = `rgb(${r},${g},${b})`;
+    cbc.fillRect(0, y, cb.width, 1);
+  }
+
+  // Labels
+  const labels = document.getElementById("colorbar-labels");
+  const steps  = 5;
+  labels.innerHTML = "";
+  for (let i = 0; i <= steps; i++) {
+    const frac = i / steps;
+    const val  = maxT - frac * (maxT - minT);
+    const el   = document.createElement("span");
+    el.textContent = val.toFixed(1) + "°";
+    labels.appendChild(el);
+  }
+}
+
+// ─── Polling ────────────────────────────────────────────────────────────
+let intervalMs = 3000;
+let poller;
+
+async function fetchMapa() {
+  const dot      = document.getElementById("status-dot");
+  const statusTx = document.getElementById("status-text");
+  const lastUpd  = document.getElementById("last-update");
+
+  try {
+    const res  = await fetch(API_URL);
+    if (!res.ok) {
+      const err = await res.json();
+      dot.className    = "waiting";
+      statusTx.textContent = err.erro || "Servidor sem dados ainda";
+      return;
+    }
+    const data = await res.json();
+
+    document.getElementById("placeholder").style.display = "none";
+    dot.className    = "";
+    statusTx.textContent = "Conectado — dados recebidos via MQTT";
+    lastUpd.textContent  = "Atualizado: " + new Date().toLocaleTimeString("pt-BR");
+
+    desenharMapa(data);
+  } catch (e) {
+    dot.className    = "offline";
+    statusTx.textContent = "Servidor offline — certifique-se que temperatura.py está rodando";
+  }
+}
+
+function iniciarPoller() {
+  clearInterval(poller);
+  poller = setInterval(fetchMapa, intervalMs);
+  fetchMapa();
+}
+
+// Controle de intervalo
+const slider = document.getElementById("interval-slider");
+const valLbl = document.getElementById("interval-val");
+slider.addEventListener("input", () => {
+  intervalMs = slider.value * 1000;
+  valLbl.textContent = slider.value + "s";
+  iniciarPoller();
+});
+
+iniciarPoller();
+</script>
+</body>
+</html>
